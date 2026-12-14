@@ -53,5 +53,35 @@ const toastAfter=async(page,fn)=>{await page.evaluate(fn);await page.waitForTime
   check('ERP cache holds no Daftar files',Array.isArray(erpCache)&&!erpCache.some(p=>p.includes('/daftar/')),JSON.stringify(erpCache));
   await ctx.close(); }
 
+// Issue 11: if Chart.js cannot load, the dashboard still shows its figures (no crash)
+{ const ctx=await browser.newContext({serviceWorkers:'block'}); const page=await ctx.newPage(); const errs=[];
+  page.on('pageerror',e=>errs.push(e.message));
+  await page.route('**/vendor/chart.umd-*.js',r=>r.abort());
+  await page.route('**/*.supabase.co/**',makeMock({role:'CEO'}));
+  await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({status:200,contentType:'text/css',body:''}));
+  await page.goto(base); await page.waitForSelector('#login-email',{state:'visible'});
+  await page.fill('#login-email','t@e.com'); await page.fill('#login-pass','x'); await page.click('#btn-login');
+  let ok=false; try{ await page.waitForFunction(()=>/Portfolio CPI/i.test(document.getElementById('page-dashboard')?.innerText||''),null,{timeout:15000}); ok=true; }catch{}
+  await page.waitForTimeout(600);
+  check('Dashboard figures show even when Chart.js cannot load',ok&&!errs.length,JSON.stringify({rendered:ok,pageErrors:errs}));
+  await ctx.close(); }
+
+// Pages changed in Phase 1 open without errors (CEO role, mocked data)
+{ const ctx=await browser.newContext({serviceWorkers:'block'}); const page=await ctx.newPage(); const errs=[];
+  page.on('pageerror',e=>errs.push(e.message));
+  await page.route('**/*.supabase.co/**',makeMock({role:'CEO'}));
+  await page.route('https://fonts.googleapis.com/**',r=>r.fulfill({status:200,contentType:'text/css',body:''}));
+  await page.goto(base); await page.waitForSelector('#login-email',{state:'visible'});
+  await page.fill('#login-email','t@e.com'); await page.fill('#login-pass','x'); await page.click('#btn-login');
+  await page.waitForFunction(()=>/Portfolio CPI/i.test(document.getElementById('page-dashboard')?.innerText||''),null,{timeout:15000});
+  for(const id of ['projects','ceo','scorecard','weekly','ratios']){
+    // weekly is not in the CEO role's menu, so its loader is called directly
+    await page.evaluate(i=>i==='weekly'?loadWeeklyReport():navTo(i,document.getElementById('nav-'+i)),id); await page.waitForTimeout(1500);
+    const txt=await page.evaluate(i=>document.getElementById('page-'+i)?.innerText||'',id);
+    check(`Page "${id}" opens without errors`,!/Failed to load page/.test(txt)&&txt.length>50&&!errs.length,JSON.stringify({chars:txt.length,sample:txt.slice(0,120),errs}));
+    errs.length=0;
+  }
+  await ctx.close(); }
+
 await browser.close(); srv.close();
 console.log(JSON.stringify(results,null,1)); if(results.some(r=>r.result!=='PASS')) process.exit(1);

@@ -1204,7 +1204,7 @@ async function loadDashboard(){
   // ── Render all charts after DOM ──────────────────────────
   setTimeout(()=>{
     const d=window._dashData;
-    if(!d)return;
+    if(!d||typeof Chart==='undefined')return; // v5: charts are optional — KPIs above still show
 
     // Helper: destroy existing chart on canvas
     const destroyChart=id=>{
@@ -20130,6 +20130,6 @@ SP360.libs.wrap(['exportPortfolioExcel','exportMonthlyExcel','exportCOExcel','ge
   '_generateReportExcel','exportDataset','downloadImportTemplate','handleImportFile'],['excel']);
 SP360.libs.wrap(['exportCEOPDF','exportPayslip','_generateReportPDF','exportClientPortal','exportMeetingPDF',
   'exportDiaryPDF','generateDocTemplate'],['pdf']);
-SP360.libs.wrap(['loadDashboard','loadProjects','loadCEO'],['chart']);
+SP360.libs.wrap(['loadDashboard','loadProjects','loadCEO'],['chart'],true); // soft: data still shows if charts cannot load
 // Warm Chart.js in the background once the page is idle, so the dashboard rarely waits for it.
 (window.requestIdleCallback||function(f){setTimeout(f,1500);})(function(){SP360.libs.ensure('chart').catch(function(){});});

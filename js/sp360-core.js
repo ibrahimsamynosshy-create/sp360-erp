@@ -166,15 +166,17 @@
     return pending[name];
   }
   // wrap(): replace global async functions so they load their library first.
-  function wrap(names, libNames) {
+  // soft: true → if the library cannot load, still run the function (pages show their data without charts).
+  function wrap(names, libNames, soft) {
     names.forEach(function (n) {
       var orig = window[n];
       if (typeof orig !== 'function' || orig.__sp360Lazy) return;
       var w = function () {
         var self = this, a = arguments;
         return Promise.all(libNames.map(ensure)).then(function () { return orig.apply(self, a); }, function (e) {
-          if (typeof window.showToast === 'function') window.showToast('Could not load a required component — check your connection and try again', 'error');
           console.error(e);
+          if (soft) return orig.apply(self, a);
+          if (typeof window.showToast === 'function') window.showToast('Could not load a required component — check your connection and try again', 'error');
         });
       };
       w.__sp360Lazy = true;

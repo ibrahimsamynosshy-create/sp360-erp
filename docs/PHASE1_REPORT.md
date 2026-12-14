@@ -52,6 +52,8 @@ Evidence files are in `docs/evidence/`.
 | Award: second award changes nothing | **FAIL** | **PASS** | `checks_*.json` |
 | ERP worker keeps Daftar's and other caches | **FAIL** | **PASS** | `checks_*.json` |
 | No browser errors on login → dashboard (6 charts render) | PASS | **PASS** | `smoke_v5.json` |
+| Dashboard figures still show if Chart.js cannot load | — | **PASS** | `checks_v5.json` |
+| Projects, CEO, Scorecard, Weekly report, Ratios pages open without errors | PASS | **PASS** | `checks_*.json` |
 | RLS / role tests against the real database | NOT TESTED | NOT TESTED | needs D1 |
 | PDF / Excel export content | NOT TESTED | NOT TESTED | Phase 3 |
 | Arabic RTL, mobile, PWA install/update on a device | NOT TESTED | NOT TESTED | Phase 5 |

@@ -3,13 +3,13 @@
   "run": 1,
   "role": "CEO",
   "fail": [],
-  "tLoad": 104,
-  "tLogin": 154,
-  "tDash": 176,
-  "bytes": 410157,
+  "tLoad": 126,
+  "tLogin": 186,
+  "tDash": 189,
+  "bytes": 410285,
   "perf": {
-   "domContentLoaded": 91,
-   "loadEvent": 99
+   "domContentLoaded": 118,
+   "loadEvent": 120
   },
   "charts": 6,
   "restCalls": 25,

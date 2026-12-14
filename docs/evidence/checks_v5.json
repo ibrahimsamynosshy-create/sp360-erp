@@ -27,6 +27,36 @@
  {
   "name": "ERP cache holds no Daftar files",
   "result": "PASS",
-  "detail": "[\"/\",\"/index.html\",\"/supabase.min.js\",\"/js/sp360-core.js\",\"/manifest.json\",\"/icon-192.png\",\"/app.js\",\"/icon-512.png\"]"
+  "detail": "[\"/index.html\",\"/\",\"/js/sp360-core.js\",\"/manifest.json\",\"/icon-192.png\",\"/icon-512.png\",\"/supabase.min.js\",\"/app.js\"]"
+ },
+ {
+  "name": "Dashboard figures show even when Chart.js cannot load",
+  "result": "PASS",
+  "detail": "{\"rendered\":true,\"pageErrors\":[]}"
+ },
+ {
+  "name": "Page \"projects\" opens without errors",
+  "result": "PASS",
+  "detail": "{\"chars\":1320,\"sample\":\"🏗\\nProjects\\nPortfolio · Life Cycle · Progress · PMBOK Aligned\\n📊 Export Excel\\n📈 Budget vs Actual\\n📚 Lessons\\n🚧 Equipmen\",\"errs\":[]}"
+ },
+ {
+  "name": "Page \"ceo\" opens without errors",
+  "result": "PASS",
+  "detail": "{\"chars\":2397,\"sample\":\"👔\\nCEO Flash Report\\nDecember 2026 · Smart Projects 360 · Kuwait · Confidential\\n📄 Export PDF\\n🖨 Print\\n📡 BI Export\\n📊 CO\",\"errs\":[]}"
+ },
+ {
+  "name": "Page \"scorecard\" opens without errors",
+  "result": "PASS",
+  "detail": "{\"chars\":1072,\"sample\":\"🎯\\nExecutive KPI Scorecard\\nReal-time performance vs targets · December 2026\\n🔄 Refresh\\nOVERALL SCORE\\n63%\\n5/8 KPIs on tar\",\"errs\":[]}"
+ },
+ {
+  "name": "Page \"weekly\" opens without errors",
+  "result": "PASS",
+  "detail": "{\"chars\":703,\"sample\":\"Executive Weekly ReportAuto-generated - 14 Dec 2026 — 20 Dec 2026Print / PDFRefreshExecutive SummaryActive Projects4Port\",\"errs\":[]}"
+ },
+ {
+  "name": "Page \"ratios\" opens without errors",
+  "result": "PASS",
+  "detail": "{\"chars\":1196,\"sample\":\"📐 Financial Ratios\\nAnalytical KPIs — December 2026\\n📄 Export PDF\\n↻ Refresh\\n💰 PROFITABILITY\\nGROSS PROFIT MARGIN\\n60.0%\\n(\",\"errs\":[]}"
  }
 ]

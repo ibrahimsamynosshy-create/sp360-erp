@@ -2,133 +2,133 @@ TAP version 13
 # Subtest: version is one string
 ok 1 - version is one string
   ---
-  duration_ms: 2.018083
+  duration_ms: 1.891253
   type: 'test'
   ...
 # Subtest: num(): blanks are null, numbers stay numbers
 ok 2 - num(): blanks are null, numbers stay numbers
   ---
-  duration_ms: 0.231692
+  duration_ms: 0.26704
   type: 'test'
   ...
 # Subtest: CPI = EV / AC
 ok 3 - CPI = EV / AC
   ---
-  duration_ms: 0.169822
+  duration_ms: 0.17655
   type: 'test'
   ...
 # Subtest: CPI is N/A (null), not 1.00, when AC = 0
 ok 4 - CPI is N/A (null), not 1.00, when AC = 0
   ---
-  duration_ms: 0.158738
+  duration_ms: 0.113944
   type: 'test'
   ...
 # Subtest: CPI is null when AC is missing
 ok 5 - CPI is null when AC is missing
   ---
-  duration_ms: 0.153533
+  duration_ms: 0.145318
   type: 'test'
   ...
 # Subtest: SPI = EV / PV; N/A when PV = 0
 ok 6 - SPI = EV / PV; N/A when PV = 0
   ---
-  duration_ms: 0.105971
+  duration_ms: 0.110147
   type: 'test'
   ...
 # Subtest: EAC methods
 ok 7 - EAC methods
   ---
-  duration_ms: 0.223509
+  duration_ms: 0.256211
   type: 'test'
   ...
 # Subtest: ETC, VAC, TCPI
 ok 8 - ETC, VAC, TCPI
   ---
-  duration_ms: 0.123073
+  duration_ms: 0.138438
   type: 'test'
   ...
 # Subtest: Portfolio CPI excludes projects without actual cost; SPI uses approved baselines only
 ok 9 - Portfolio CPI excludes projects without actual cost; SPI uses approved baselines only
   ---
-  duration_ms: 0.500029
+  duration_ms: 0.421938
   type: 'test'
   ...
 # Subtest: Portfolio with no qualifying projects → N/A
 ok 10 - Portfolio with no qualifying projects → N/A
   ---
-  duration_ms: 0.34175
+  duration_ms: 0.413539
   type: 'test'
   ...
 # Subtest: q.run keeps a failed query apart from an empty result
 ok 11 - q.run keeps a failed query apart from an empty result
   ---
-  duration_ms: 1.445503
+  duration_ms: 1.360084
   type: 'test'
   ...
 # Subtest: q.all lists failed sources
 ok 12 - q.all lists failed sources
   ---
-  duration_ms: 0.299701
+  duration_ms: 0.277804
   type: 'test'
   ...
 # Subtest: q.fetchAll pages past the 1000-row limit
 ok 13 - q.fetchAll pages past the 1000-row limit
   ---
-  duration_ms: 0.406711
+  duration_ms: 0.421074
   type: 'test'
   ...
 # Subtest: issue 8: every script reference carries the one app version
 ok 14 - issue 8: every script reference carries the one app version
   ---
-  duration_ms: 2.091383
+  duration_ms: 2.131157
   type: 'test'
   ...
 # Subtest: issue 4: no "1.00" fallback when AC or PV is zero
 ok 15 - issue 4: no "1.00" fallback when AC or PV is zero
   ---
-  duration_ms: 3.171588
+  duration_ms: 3.065045
   type: 'test'
   ...
 # Subtest: issue 5: no "PV ≠ BAC" baseline guess
 ok 16 - issue 5: no "PV ≠ BAC" baseline guess
   ---
-  duration_ms: 0.76432
+  duration_ms: 0.772223
   type: 'test'
   ...
 # Subtest: issue 3: no query helper that turns errors into empty lists
 ok 17 - issue 3: no query helper that turns errors into empty lists
   ---
-  duration_ms: 1.980566
+  duration_ms: 1.720327
   type: 'test'
   ...
 # Subtest: issue 2: awardOpp checks the database result
 ok 18 - issue 2: awardOpp checks the database result
   ---
-  duration_ms: 0.308593
+  duration_ms: 0.307272
   type: 'test'
   ...
 # Subtest: issue 9: service workers delete only their own caches
 ok 19 - issue 9: service workers delete only their own caches
   ---
-  duration_ms: 0.140094
+  duration_ms: 0.184943
   type: 'test'
   ...
 # Subtest: issue 11: no blocking third-party scripts; CSP allows scripts from this site only
 ok 20 - issue 11: no blocking third-party scripts; CSP allows scripts from this site only
   ---
-  duration_ms: 0.322554
+  duration_ms: 0.352185
   type: 'test'
   ...
 # Subtest: vendored libraries match the integrity hashes in sp360-core.js
 ok 21 - vendored libraries match the integrity hashes in sp360-core.js
   ---
-  duration_ms: 5.788835
+  duration_ms: 4.118259
   type: 'test'
   ...
 # Subtest: functions wrapped for on-demand loading exist in app.js
 ok 22 - functions wrapped for on-demand loading exist in app.js
   ---
-  duration_ms: 3.727898
+  duration_ms: 3.62517
   type: 'test'
   ...
 1..22
@@ -139,4 +139,4 @@ ok 22 - functions wrapped for on-demand loading exist in app.js
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 119.478665
+# duration_ms 111.258132
