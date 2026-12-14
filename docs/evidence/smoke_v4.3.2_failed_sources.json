@@ -1,0 +1,33 @@
+[
+ {
+  "run": 1,
+  "role": "CEO",
+  "fail": [
+   "crm_opportunities",
+   "invoices",
+   "project_baselines"
+  ],
+  "tLoad": 217,
+  "tLogin": 259,
+  "tDash": 173,
+  "bytes": 789103,
+  "perf": {
+   "domContentLoaded": 204,
+   "loadEvent": 211
+  },
+  "charts": 6,
+  "restCalls": 25,
+  "kpi": {
+   "cpi": "1.02",
+   "spi": "0.88",
+   "value": "KWD 2.15M",
+   "gp": "KWD 0"
+  },
+  "dataWarnings": [],
+  "errors": [
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+  ]
+ }
+]

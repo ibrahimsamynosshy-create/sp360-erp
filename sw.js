@@ -1,5 +1,5 @@
 /* =====================================================================
- * SP360 ERP — Service Worker (PWA)                        sw.js v1.0.0
+ * SP360 ERP — Service Worker (PWA)                        sw.js v1.1.0
  *
  * Strategy
  *   • App shell (same-origin GET: index.html, app.js, supabase.min.js,
@@ -11,16 +11,24 @@
  *   • Navigation while offline with nothing cached → built-in
  *     "No connection" page (Navy & Gold).
  *
+ * Isolation (v1.1.0): this worker deletes ONLY its own caches (prefix
+ *   'sp360-shell-') and never handles requests for other apps hosted under
+ *   the same scope (e.g. ./daftar/), which keep their own worker and cache.
+ *
  * Update: bump CACHE_VERSION when you change this file. index.html /
  * app.js updates do NOT need a bump (network-first picks them up).
  * ===================================================================== */
 
-const CACHE_VERSION = 'sp360-shell-v2';
+const CACHE_PREFIX = 'sp360-shell-';
+const CACHE_VERSION = CACHE_PREFIX + 'v3';
+// Paths under this worker's scope that belong to OTHER apps — never cached or answered here.
+const FOREIGN_PATHS = ['daftar/'];
 const SHELL = [
   './',
   './index.html',
   './app.js',
   './supabase.min.js',
+  './js/sp360-core.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -38,7 +46,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -48,6 +56,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;                       // POST/PATCH (Supabase writes) untouched
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;        // Supabase, Groq, CDNs → browser default
+  const scopePath = new URL(self.registration.scope).pathname;
+  if (FOREIGN_PATHS.some((p) => url.pathname.startsWith(scopePath + p))) return; // another app's files
 
   event.respondWith((async () => {
     try {
@@ -69,7 +79,7 @@ self.addEventListener('fetch', (event) => {
   })());
 });
 
-/* app.js?v=4.3.1 and app.js?v=4.3.2 share one cache entry */
+/* app.js?v=A and app.js?v=B share one cache entry (network-first keeps it fresh) */
 function stripQuery(req) {
   const u = new URL(req.url);
   u.search = '';

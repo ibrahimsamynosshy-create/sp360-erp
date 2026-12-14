@@ -1,0 +1,32 @@
+[
+ {
+  "name": "awardOpp: database error is reported, not \"awarded\"",
+  "result": "PASS",
+  "detail": "Award failed: permission denied for table opportunities"
+ },
+ {
+  "name": "awardOpp: second award of the same opportunity changes nothing",
+  "result": "PASS",
+  "detail": "OPP-001 was already awarded (or no longer exists) — nothing changed"
+ },
+ {
+  "name": "awardOpp: success path, update is conditional on status ≠ won",
+  "result": "PASS",
+  "detail": "Opportunity awarded — now convert to Project | filter ?id=eq.o1&status=neq.won&select=id"
+ },
+ {
+  "name": "ERP worker keeps Daftar and other apps' caches",
+  "result": "PASS",
+  "detail": "{\"before\":[\"daftar-al-mashghal-v1.0.1\",\"unrelated-app-cache\"],\"after\":[\"daftar-al-mashghal-v1.0.1\",\"unrelated-app-cache\",\"sp360-shell-v3\"]}"
+ },
+ {
+  "name": "Each app has its own worker scope",
+  "result": "PASS",
+  "detail": "[\"/daftar/\",\"/\"]"
+ },
+ {
+  "name": "ERP cache holds no Daftar files",
+  "result": "PASS",
+  "detail": "[\"/\",\"/index.html\",\"/supabase.min.js\",\"/js/sp360-core.js\",\"/manifest.json\",\"/icon-192.png\",\"/app.js\",\"/icon-512.png\"]"
+ }
+]

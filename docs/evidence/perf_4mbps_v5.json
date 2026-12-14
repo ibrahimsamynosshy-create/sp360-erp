@@ -1,0 +1,117 @@
+[
+ {
+  "run": 1,
+  "role": "CEO",
+  "fail": [],
+  "tLoad": 1035,
+  "tLogin": 1075,
+  "tDash": 123,
+  "bytes": 410157,
+  "perf": {
+   "domContentLoaded": 1015,
+   "loadEvent": 1019
+  },
+  "charts": 6,
+  "restCalls": 24,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "0.84",
+   "value": "KWD 2.15M",
+   "gp": "KWD 60K"
+  },
+  "dataWarnings": [],
+  "errors": []
+ },
+ {
+  "run": 2,
+  "role": "CEO",
+  "fail": [],
+  "tLoad": 1015,
+  "tLogin": 1048,
+  "tDash": 210,
+  "bytes": 410157,
+  "perf": {
+   "domContentLoaded": 1010,
+   "loadEvent": 1014
+  },
+  "charts": 6,
+  "restCalls": 24,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "0.84",
+   "value": "KWD 2.15M",
+   "gp": "KWD 60K"
+  },
+  "dataWarnings": [],
+  "errors": []
+ },
+ {
+  "run": 3,
+  "role": "CEO",
+  "fail": [],
+  "tLoad": 1020,
+  "tLogin": 1051,
+  "tDash": 209,
+  "bytes": 410157,
+  "perf": {
+   "domContentLoaded": 1016,
+   "loadEvent": 1018
+  },
+  "charts": 6,
+  "restCalls": 24,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "0.84",
+   "value": "KWD 2.15M",
+   "gp": "KWD 60K"
+  },
+  "dataWarnings": [],
+  "errors": []
+ },
+ {
+  "run": 4,
+  "role": "CEO",
+  "fail": [],
+  "tLoad": 1012,
+  "tLogin": 1042,
+  "tDash": 230,
+  "bytes": 410157,
+  "perf": {
+   "domContentLoaded": 1008,
+   "loadEvent": 1009
+  },
+  "charts": 6,
+  "restCalls": 24,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "0.84",
+   "value": "KWD 2.15M",
+   "gp": "KWD 60K"
+  },
+  "dataWarnings": [],
+  "errors": []
+ },
+ {
+  "run": 5,
+  "role": "CEO",
+  "fail": [],
+  "tLoad": 1012,
+  "tLogin": 1041,
+  "tDash": 215,
+  "bytes": 410157,
+  "perf": {
+   "domContentLoaded": 1006,
+   "loadEvent": 1009
+  },
+  "charts": 6,
+  "restCalls": 24,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "0.84",
+   "value": "KWD 2.15M",
+   "gp": "KWD 60K"
+  },
+  "dataWarnings": [],
+  "errors": []
+ }
+]

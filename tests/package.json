@@ -1,0 +1,13 @@
+{
+  "name": "sp360-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:unit": "node --test unit/*.test.mjs",
+    "test:e2e": "node e2e/run.mjs",
+    "test": "node --test unit/*.test.mjs && node e2e/run.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

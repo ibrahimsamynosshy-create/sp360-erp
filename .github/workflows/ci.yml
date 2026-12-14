@@ -1,0 +1,42 @@
+name: SP360 CI
+# Runs on every push and pull request. Blocks regressions of the v5 fixes.
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check
+        working-directory: .
+        run: |
+          node --check app.js
+          node --check js/sp360-core.js
+          node --check sw.js
+          if [ -f daftar/sw.js ]; then node --check daftar/sw.js; fi
+      - name: Install test tools
+        run: |
+          npm install --no-audit --no-fund
+          npx --yes playwright@1.66.0 install --with-deps chromium
+      - name: Unit and regression tests
+        run: node --test unit/*.test.mjs
+      - name: Browser smoke test (Supabase mocked)
+        run: node e2e/run.mjs .. --assert --json smoke.json
+          node e2e/run.mjs .. --assert --fail crm_opportunities,invoices,project_baselines
+      - name: Behaviour checks (award safety, service-worker isolation)
+        run: node e2e/checks.mjs ..
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-results
+          path: tests/smoke.json

@@ -1,0 +1,40 @@
+[
+ {
+  "run": 1,
+  "role": "CEO",
+  "fail": [
+   "crm_opportunities",
+   "invoices",
+   "project_baselines"
+  ],
+  "tLoad": 103,
+  "tLogin": 170,
+  "tDash": 129,
+  "bytes": 409704,
+  "perf": {
+   "domContentLoaded": 96,
+   "loadEvent": 98
+  },
+  "charts": 6,
+  "restCalls": 26,
+  "kpi": {
+   "cpi": "0.86",
+   "spi": "Unavailable",
+   "value": "KWD 2.15M",
+   "gp": "Unavailable"
+  },
+  "dataWarnings": [
+   "Unavailable instead of zero: Invoices, CRM opportunities, Baselines (SPI). ↺ Retry",
+   "Unavailable",
+   "Unavailable",
+   "Unavailable",
+   "Unavailable — the CRM data could not be loaded."
+  ],
+  "errors": [
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+   "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+  ]
+ }
+]

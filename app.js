@@ -1,4 +1,6 @@
-/* SP360 Integrated Platform — application script (v4.3.2)
+/* SP360 Integrated Platform — application script (v5.0.0-dev; version string lives in js/sp360-core.js)
+ * v5.0.0-dev — Phase 1: query failures shown as Unavailable, EVM N/A rules, explicit baselines, safe award, on-demand libraries
+ * (previous: v4.3.2)
  * v4.3.2 — Aligned with database fix_06: workflow, role rules, real column names, Finance KPIs from posted status
  * v4.3.1 — AI Health: half-up rounding in metric tiles (matches AI narrative)
  * v4.3.0 — P14 AI Project Health Review (module appended at end of file; wraps loadAI/loadDashboard/loadCEO)
@@ -259,8 +261,28 @@ const fmtK = v=>{v=Number(v||0);if(v>=1e6)return(v/1e6).toFixed(2)+'M';if(v>=1e3
 const fmtKWD = v=>'KWD '+fmtK(v);
 const pill = (v,c)=>{const col=c||SC[v]||'#94A3B8';return`<span class="pill" style="color:${esc(col)};background:${esc(col)}22;border:1px solid ${esc(col)}44">${esc(String(v||'').replace(/_/g,' '))}</span>`};
 const kpi = (lbl,val,c,sub)=>`<div class="kpi" style="--kpi-color:${c||'#C9A84C'}"><div class="kpi-lbl">${lbl}</div><div class="kpi-val">${val}</div>${sub?`<div class="kpi-sub">${sub}</div>`:''}</div>`;
-const cpiColor = v=>Number(v)>=1?'#10B981':Number(v)>=0.9?'#F97316':'#EF4444';
-const ragScore = p=>{const cpi=Number(p.cpi);if(p.spi==null)return null;return Math.min(cpi,Number(p.spi));};
+const cpiColor = v=>{const n=SP360.num(v);return n===null?'#94A3B8':n>=1?'#10B981':n>=0.9?'#F97316':'#EF4444';}; // N/A / Unavailable → grey
+// v5: RAG uses indices computed from EV/AC/PV (SP360.evm), never the stored cpi/spi columns,
+// and the worse of the indices that CAN be calculated. Neither available → null (grey).
+const ragScore = p=>{const c=SP360.evm.cpi(p.ev,p.ac), s=p.pv!=null&&Number(p.pv)>0&&p.spi!==null?SP360.evm.spi(p.ev,p.pv):null;
+  const v=[c,s].filter(x=>x!==null);return v.length?Math.min(...v):null;};
+// EAC (BAC / CPI). No actual cost yet → CPI unknown → EAC stays at BAC.
+const projEAC = p=>{const c=SP360.evm.cpi(p.ev,p.ac);return c?Number(p.bac||0)/c:Number(p.bac||0);};
+// v5 issue 5: a project counts for SPI only with an approved current baseline (project_baselines.is_current),
+// not by guessing from PV ≠ BAC. Returns {ok, ids:Set, error}; cached 60 s.
+let _blCache=null;
+async function loadCurrentBaselines(force){
+  if(!force&&_blCache&&Date.now()-_blCache.t<60000) return _blCache.r;
+  const r=await SP360.q.run('baselines',()=>sb.from('project_baselines').select('project_id').eq('is_current',true));
+  const out={ok:r.ok,error:r.error,ids:new Set(r.data.map(b=>String(b.project_id)))};
+  if(r.ok) _blCache={t:Date.now(),r:out};
+  return out;
+}
+// Portfolio CPI/SPI text for KPI tiles: 'N/A' when nothing qualifies, 'Unavailable' when the baseline query failed.
+function portfolioIdx(projs,bl){
+  const pf=SP360.evm.portfolio(projs,p=>bl&&bl.ok&&bl.ids.has(String(p.id)));
+  return {pf,cpi:SP360.evm.fmt(pf.cpi),spi:bl&&!bl.ok?'Unavailable':SP360.evm.fmt(pf.spi)};
+}
 const rag = v=>v===null?'⚪':v>=1?'🟢':v>=0.9?'🟡':'🔴';
 const esc = s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // SEC: CSV/formula-injection guard (OWASP CSV Injection). Cells starting with = + - @ TAB CR are
@@ -821,7 +843,7 @@ function applyVersionLabels(){
   let n;
   while((n=w.nextNode())){
     if(n.parentElement?.closest('#modal-overlay')) continue;
-    if(/^\s*(SP360 )?v4\.2\b/.test(n.nodeValue)) n.nodeValue=n.nodeValue.replace('v4.2','v4.3.2');
+    if(/^\s*(SP360 )?v\d+\.\d+(\.\d+)?(-dev)?\b/.test(n.nodeValue)) n.nodeValue=n.nodeValue.replace(/v\d+\.\d+(\.\d+)?(-dev)?/,'v'+SP360.version);
   }
 }
 async function loadWfBadge(){
@@ -908,6 +930,9 @@ function closeModal(){
 
 // ══════════════════════════════════════════════════════════════
 //  PAGE LOADERS
+// v5: "Retry" on the data-warning banner (CSP-safe delegation)
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-sp360-retry]');if(!b)return;
+  if(b.dataset.sp360Retry==='dashboard'&&typeof loadDashboard==='function') loadDashboard();});
 // ══════════════════════════════════════════════════════════════
 
 // ── DASHBOARD ────────────────────────────────────────────────
@@ -915,22 +940,28 @@ async function loadDashboard(){
   const el=document.getElementById('page-dashboard');
   try{
   el.innerHTML=`<div class="loading">Loading dashboard…</div>`;
-  const [projR,invR,wfR,ncrR,snapR]=await Promise.all([
-    sb.from('projects').select('id,project_no,name,contract_value,bac,ac,ev,pv,pct,cpi,spi,status,department'),
-    sb.from('invoices').select('invoice_type,net_amount,status'),
-    sb.from('workflow_items').select('id,ref_no,entity_type,current_step,status,raised_date'),
-    sb.from('ncrs').select('id,severity,status'),
-    sb.from('project_evm_snapshots').select('period_label,snapshot_date,pv,ev,ac').order('snapshot_date',{ascending:true})
-  ]);
-  const projs=projR.data||[], invs=invR.data||[], wfs=wfR.data||[];
-  const ncrs=ncrR.data||[], snaps=snapR.data||[];
-  const safeQ=async(fn)=>{try{const r=await fn();return r.data||[];}catch(e){return [];}};
-  const [crmOpps,crmQuots,crmLeads,crmCusts]=await Promise.all([
-    safeQ(()=>sb.from('crm_opportunities').select('id,stage,estimated_value,probability')),
-    safeQ(()=>sb.from('crm_quotations').select('id,status,value')),
-    safeQ(()=>sb.from('crm_leads').select('id,status')),
-    safeQ(()=>sb.from('crm_customers').select('id,status'))
-  ]);
+  // v5 issue 3: every query result is {ok,data,error}. A failed query is reported and its KPIs show
+  // "Unavailable" — it is never turned into an empty list that looks like a real zero.
+  const R=await SP360.q.all({
+    projects:   ()=>sb.from('projects').select('id,project_no,name,contract_value,bac,ac,ev,pv,pct,cpi,spi,status,department'),
+    invoices:   ()=>sb.from('invoices').select('invoice_type,net_amount,status'),
+    workflow:   ()=>sb.from('workflow_items').select('id,ref_no,entity_type,current_step,status,raised_date'),
+    ncrs:       ()=>sb.from('ncrs').select('id,severity,status'),
+    snapshots:  ()=>sb.from('project_evm_snapshots').select('period_label,snapshot_date,pv,ev,ac').order('snapshot_date',{ascending:true}),
+    crmOpps:    ()=>sb.from('crm_opportunities').select('id,stage,estimated_value,probability'),
+    crmQuots:   ()=>sb.from('crm_quotations').select('id,status,value'),
+    crmLeads:   ()=>sb.from('crm_leads').select('id,status'),
+    crmCusts:   ()=>sb.from('crm_customers').select('id,status'),
+    baselines:  ()=>sb.from('project_baselines').select('project_id').eq('is_current',true)
+  });
+  if(!R.projects.ok) throw new Error('Projects could not be loaded: '+R.projects.error);
+  const projs=R.projects.data, invs=R.invoices.data, wfs=R.workflow.data;
+  const ncrs=R.ncrs.data, snaps=R.snapshots.data;
+  const crmOpps=R.crmOpps.data, crmQuots=R.crmQuots.data, crmLeads=R.crmLeads.data, crmCusts=R.crmCusts.data;
+  const NA='Unavailable';
+  const crmOK=R.crmOpps.ok&&R.crmQuots.ok&&R.crmLeads.ok&&R.crmCusts.ok;
+  const failNames={projects:'Projects',invoices:'Invoices',workflow:'Approvals',ncrs:'NCRs',snapshots:'EVM snapshots (S-curve)',crmOpps:'CRM opportunities',crmQuots:'CRM quotations',crmLeads:'CRM leads',crmCusts:'CRM customers',baselines:'Baselines (SPI)'};
+  const dataWarn=R.failed.length?`<div role="alert" style="margin:0 0 12px;padding:10px 14px;border:1px solid #F9731666;background:#F9731614;border-radius:8px;font-size:12px;color:var(--text)">⚠️ Some data could not be loaded, so these figures show <b>Unavailable</b> instead of zero: ${R.failed.map(f=>esc(failNames[f.label]||f.label)).join(', ')}. <button class="btn btn-ghost btn-sm" data-sp360-retry="dashboard" style="margin-inline-start:8px">↺ Retry</button></div>`:'';
   const crmActiveOpps=crmOpps.filter(o=>!['won','lost'].includes(o.stage));
   const crmPipeline=crmActiveOpps.reduce((s,o)=>s+Number(o.estimated_value),0);
   const crmWeighted=crmActiveOpps.reduce((s,o)=>s+(Number(o.estimated_value)*(Number(o.probability)/100)),0);
@@ -943,12 +974,12 @@ async function loadDashboard(){
   const totalAC=activeP.reduce((s,p)=>s+Number(p.ac),0);
   const totalBAC=activeP.reduce((s,p)=>s+Number(p.bac),0);
   const totalVal=projs.reduce((s,p)=>s+Number(p.contract_value),0);
-  // PV only from projects with real Baseline (pv > 0 and pv != bac = not auto-assigned)
-  const withBaseline=activeP.filter(p=>Number(p.pv)>0&&Number(p.pv)!==Number(p.bac));
-  const totalPV=withBaseline.reduce((s,p)=>s+Number(p.pv),0);
-  const totalEVforSPI=withBaseline.reduce((s,p)=>s+Number(p.ev),0);
-  const portCPI=totalAC>0?(totalEV/totalAC).toFixed(2):'1.00';
-  const portSPI=totalPV>0?(totalEVforSPI/totalPV).toFixed(2):'N/A';
+  // v5 issues 4+5: CPI only from projects with actual cost; SPI only from projects with an approved
+  // current baseline (project_baselines.is_current) — no more "PV ≠ BAC" guess.
+  const _pi=portfolioIdx(activeP,{ok:R.baselines.ok,ids:new Set(R.baselines.data.map(b=>String(b.project_id)))});
+  const portCPI=_pi.cpi, portSPI=_pi.spi;
+  const cpiSub=_pi.pf.cpi===null?'No actual cost recorded yet':`ΣEV / ΣAC · ${_pi.pf.cpiProjects} project${_pi.pf.cpiProjects===1?'':'s'}${_pi.pf.excludedNoActualCost?` · ${_pi.pf.excludedNoActualCost} without cost excluded`:''}`;
+  const spiSub=portSPI===NA?'Baselines could not be loaded':_pi.pf.spi===null?'No approved baselines yet':`ΣEV / ΣPV · ${_pi.pf.spiProjects} with approved baseline`;
   const rev=invs.filter(i=>i.invoice_type==='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
   const cost=invs.filter(i=>i.invoice_type!=='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
   const outstanding=invs.filter(i=>i.status!=='paid'&&i.status!=='cancelled').reduce((s,i)=>s+Number(i.net_amount),0);
@@ -995,8 +1026,8 @@ async function loadDashboard(){
     scPV:periods.map(p=>p.pv),
     scEV:periods.map(p=>p.ev),
     scAC:periods.map(p=>p.ac),
-    portCPI:Number(portCPI),
-    portSPI:Number(portSPI)
+    portCPI:SP360.num(portCPI),   // null → gauge shows N/A
+    portSPI:SP360.num(portSPI)
   };
 
   el.innerHTML=`
@@ -1010,17 +1041,18 @@ async function loadDashboard(){
     </div>
   </div>
 
+  ${dataWarn}
   <!-- KPI Row 1 -->
   <div class="grid4">
     ${kpi('Portfolio Value',fmtKWD(totalVal),'#C9A84C',projs.length+' projects')}
-    ${kpi('Portfolio CPI',portCPI,cpiColor(portCPI),'ΣEV / ΣAC')}
-    ${kpi('Portfolio SPI',portSPI,portSPI==='N/A'?'#94A3B8':cpiColor(portSPI),portSPI==='N/A'?'No Baselines yet':'ΣEV / ΣPV')}
-    ${kpi('Gross Profit',fmtKWD(rev-cost),rev-cost>=0?'#C9A84C':'#EF4444',rev>0?(((rev-cost)/rev*100).toFixed(1)+'% of collected revenue'):'No revenue yet')}
+    ${kpi('Portfolio CPI',portCPI,cpiColor(portCPI),cpiSub)}
+    ${kpi('Portfolio SPI',portSPI,cpiColor(portSPI),spiSub)}
+    ${R.invoices.ok?kpi('Gross Profit',fmtKWD(rev-cost),rev-cost>=0?'#C9A84C':'#EF4444',rev>0?(((rev-cost)/rev*100).toFixed(1)+'% of collected revenue'):'No revenue yet'):kpi('Gross Profit',NA,'#94A3B8','Invoices could not be loaded')}
   </div>
   <div class="grid4">
-    ${kpi('Outstanding AR',fmtKWD(outstanding),'#F97316','Pending collection')}
-    ${kpi('Pending Approvals',pendWF,pendWF>0?'#8B5CF6':'#10B981','In workflow queue')}
-    ${kpi('Open NCRs',openNCR,openNCR>0?'#EF4444':'#10B981',critNCR+' critical')}
+    ${R.invoices.ok?kpi('Outstanding AR',fmtKWD(outstanding),'#F97316','Pending collection'):kpi('Outstanding AR',NA,'#94A3B8','Invoices could not be loaded')}
+    ${R.workflow.ok?kpi('Pending Approvals',pendWF,pendWF>0?'#8B5CF6':'#10B981','In workflow queue'):kpi('Pending Approvals',NA,'#94A3B8','Approvals could not be loaded')}
+    ${R.ncrs.ok?kpi('Open NCRs',openNCR,openNCR>0?'#EF4444':'#10B981',critNCR+' critical'):kpi('Open NCRs',NA,'#94A3B8','NCRs could not be loaded')}
     ${kpi('BAC',fmtKWD(totalBAC),'#1E3A5F','Total budget at completion')}
   </div>
 
@@ -1031,13 +1063,13 @@ async function loadDashboard(){
       <div style="font-size:12px;font-weight:700;color:var(--gold);text-transform:uppercase;letter-spacing:.5px">🎯 CRM — Sales Pipeline</div>
       <button data-h-click="h82" style="background:none;border:1px solid var(--bdr);border-radius:6px;padding:3px 10px;color:var(--muted);font-size:10px;cursor:pointer;font-family:inherit">View Pipeline →</button>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">
+    ${crmOK?`<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">
       <div style="text-align:center;padding:10px;background:var(--card);border-radius:8px;border:1px solid var(--bdr)"><div style="font-size:10px;color:var(--muted);margin-bottom:4px">Active Customers</div><div style="font-size:20px;font-weight:800">${crmCusts.filter(c=>c.status==='active').length}</div></div>
       <div style="text-align:center;padding:10px;background:var(--card);border-radius:8px;border:1px solid var(--bdr)"><div style="font-size:10px;color:var(--muted);margin-bottom:4px">New Leads</div><div style="font-size:20px;font-weight:800;color:${crmNewLeads>0?'#3B82F6':'var(--text)'}">${crmNewLeads}</div></div>
       <div style="text-align:center;padding:10px;background:var(--card);border-radius:8px;border:1px solid var(--bdr)"><div style="font-size:10px;color:var(--muted);margin-bottom:4px">Pipeline Value</div><div style="font-size:14px;font-weight:800;color:var(--gold)">${fmtKWD(crmPipeline)}</div><div style="font-size:9px;color:var(--faint)">${esc(crmActiveOpps.length)} opportunities</div></div>
       <div style="text-align:center;padding:10px;background:var(--card);border-radius:8px;border:1px solid var(--bdr)"><div style="font-size:10px;color:var(--muted);margin-bottom:4px">Weighted Pipeline</div><div style="font-size:14px;font-weight:800;color:var(--violet)">${fmtKWD(crmWeighted)}</div></div>
       <div style="text-align:center;padding:10px;background:var(--card);border-radius:8px;border:1px solid var(--bdr)"><div style="font-size:10px;color:var(--muted);margin-bottom:4px">Win Rate</div><div style="font-size:20px;font-weight:800;color:${crmWinRate>=50?'#10B981':'#F97316'}">${crmWinRate}%</div></div>
-    </div>
+    </div>`:`<div style="padding:12px;text-align:center;color:#94A3B8;font-size:12px">CRM figures are <b>Unavailable</b> — the CRM data could not be loaded.</div>`}
   </div>
 
   <!-- Charts Row 1: CPI/SPI Gauges + Status Donut + RAG -->
@@ -1189,8 +1221,8 @@ async function loadDashboard(){
     destroyChart('dash-cpi-gauge');
     const cpiCtx=document.getElementById('dash-cpi-gauge');
     if(cpiCtx){
-      const cpiVal=Math.min(Math.max(d.portCPI,0),2);
-      const cpiCol=d.portCPI>=1?'#10B981':d.portCPI>=0.9?'#F97316':'#EF4444';
+      const cpiVal=d.portCPI===null?0:Math.min(Math.max(d.portCPI,0),2);
+      const cpiCol=d.portCPI===null?'#94A3B8':d.portCPI>=1?'#10B981':d.portCPI>=0.9?'#F97316':'#EF4444';
       new Chart(cpiCtx,{type:'doughnut',data:{
         datasets:[{data:[cpiVal,Math.max(2-cpiVal,0)],backgroundColor:[cpiCol,'#1E3A5F33'],borderWidth:0,circumference:270,rotation:225}]
       },options:{responsive:false,cutout:'72%',plugins:{legend:{display:false},tooltip:{enabled:false}}}});
@@ -1198,7 +1230,7 @@ async function loadDashboard(){
       const ctx2=cpiCtx.getContext('2d');
       setTimeout(()=>{
         ctx2.fillStyle=cpiCol;ctx2.font='bold 16px Calibri';ctx2.textAlign='center';
-        ctx2.fillText(d.portCPI.toFixed(2),60,72);
+        ctx2.fillText(SP360.evm.fmt(d.portCPI),60,72);
       },150);
     }
 
@@ -1206,15 +1238,15 @@ async function loadDashboard(){
     destroyChart('dash-spi-gauge');
     const spiCtx=document.getElementById('dash-spi-gauge');
     if(spiCtx){
-      const spiVal=Math.min(Math.max(d.portSPI,0),2);
-      const spiCol=d.portSPI>=1?'#10B981':d.portSPI>=0.9?'#F97316':'#EF4444';
+      const spiVal=d.portSPI===null?0:Math.min(Math.max(d.portSPI,0),2);
+      const spiCol=d.portSPI===null?'#94A3B8':d.portSPI>=1?'#10B981':d.portSPI>=0.9?'#F97316':'#EF4444';
       new Chart(spiCtx,{type:'doughnut',data:{
         datasets:[{data:[spiVal,Math.max(2-spiVal,0)],backgroundColor:[spiCol,'#1E3A5F33'],borderWidth:0,circumference:270,rotation:225}]
       },options:{responsive:false,cutout:'72%',plugins:{legend:{display:false},tooltip:{enabled:false}}}});
       const ctx3=spiCtx.getContext('2d');
       setTimeout(()=>{
         ctx3.fillStyle=spiCol;ctx3.font='bold 16px Calibri';ctx3.textAlign='center';
-        ctx3.fillText(d.portSPI.toFixed(2),60,72);
+        ctx3.fillText(SP360.evm.fmt(d.portSPI),60,72);
       },150);
     }
 
@@ -1363,7 +1395,12 @@ async function advanceOpp(id, newStatus){
 
 async function awardOpp(id, opp_no, title, client, value, dept){
   if(!confirm(`Award "${title}" to ${client}?`))return;
-  await sb.from('opportunities').update({status:'won',probability:100}).eq('id',id);
+  // v5: the update is conditional (only a not-yet-won row changes) and its result is checked.
+  // Two users awarding at once → one succeeds, the other is told it was already awarded.
+  const {data:upd,error}=await sb.from('opportunities')
+    .update({status:'won',probability:100}).eq('id',id).neq('status','won').select('id');
+  if(error){ showToast('Award failed: '+error.message,'error'); return; }
+  if(!upd||!upd.length){ showToast(`${opp_no} was already awarded (or no longer exists) — nothing changed`,'error'); loadBizdev(); return; }
   await writeAudit('opportunities',id,'AWARDED',null,{status:'won',opp_no},'Opportunity awarded');
   showToast('Opportunity awarded — now convert to Project');
   loadBizdev();
@@ -1380,7 +1417,7 @@ async function convertToProject(oppId, opp_no, title, client, value, dept){
   try{
     proj=await rpcConvert('bizopp_to_project', oppId, {
       name:title,client,department:dept,
-      contract_value:value,bac:value,ac:0,ev:0,pv:0,pct:0,cpi:1,spi:1,
+      contract_value:value,bac:value,ac:0,ev:0,pv:0,pct:0,cpi:1,spi:1, // stored legacy defaults; screens compute CPI/SPI from EV/AC/PV (SP360.evm), so these are not shown
       status:'initiation',priority:'high',
       pm_id:currentProfile?.id,created_by:currentProfile?.id
     }, `SP360-${deptCode}`);
@@ -1411,14 +1448,14 @@ async function loadProjects(tab){
   curProjTab=tab;
   const el=document.getElementById('page-projects');
   el.innerHTML=`<div class="loading">Loading…</div>`;
-  const {data:list}=await sb.from('projects').select('*').order('created_at',{ascending:false});
-  const projs=list||[];
+  const [listR,blR]=await Promise.all([SP360.q.run('projects',()=>sb.from('projects').select('*').order('created_at',{ascending:false})),loadCurrentBaselines()]);
+  if(!listR.ok){ pageError('page-projects',new Error('Projects could not be loaded: '+listR.error)); return; }
+  const projs=listR.data;
   const totalEV=projs.reduce((s,p)=>s+Number(p.ev),0);
   const totalAC=projs.reduce((s,p)=>s+Number(p.ac),0);
   const totalPV=projs.reduce((s,p)=>s+Number(p.pv),0);
   const totalBAC=projs.reduce((s,p)=>s+Number(p.bac),0);
-  const portCPI=totalAC>0?(totalEV/totalAC).toFixed(2):'1.00';
-  const portSPI=totalPV>0?(totalEV/totalPV).toFixed(2):'1.00';
+  const {cpi:portCPI,spi:portSPI}=portfolioIdx(projs,blR);
 
   const tabs=`<div class="tabs">
     <button class="tab${tab==='portfolio'?' act':''}" data-h-click="h92">📊 Portfolio EVM</button>
@@ -1782,7 +1819,7 @@ async function loadProjects(tab){
       portPeriods[k].pv+=Number(s.pv)||0;
     });
     const portArr=Object.values(portPeriods).sort((a,b)=>a.date>b.date?1:-1);
-    portArr.forEach(p=>{p.cpi=p.ac>0?p.ev/p.ac:1;p.spi=p.pv>0?p.ev/p.pv:1;});
+    portArr.forEach(p=>{p.cpi=SP360.evm.cpi(p.ev,p.ac);p.spi=SP360.evm.spi(p.ev,p.pv);}); // null = N/A in that period
     window._portTrendData=portArr;
 
     // KPI: overall CPI trend direction for portfolio
@@ -2019,11 +2056,11 @@ function previewEV(projId, bac){
   const pct=Number(document.getElementById('pct_'+projId).value)||0;
   const ac=Number(document.getElementById('ac_'+projId).value)||0;
   const ev=bac*pct/100;
-  const cpi=ac>0?(ev/ac).toFixed(2):'1.00';
+  const c=SP360.evm.cpi(ev,ac), cpi=SP360.evm.fmt(c);
   const evEl=document.getElementById('ev_'+projId);
   const cpiEl=document.getElementById('cpi_'+projId);
   if(evEl)evEl.textContent=fmtKWD(ev);
-  if(cpiEl){cpiEl.textContent=cpi;cpiEl.style.color=cpiColor(cpi);}
+  if(cpiEl){cpiEl.textContent=cpi;cpiEl.style.color=c===null?'#94A3B8':cpiColor(c);}
 }
 
 async function saveProgress(e, projId, bac){
@@ -2048,7 +2085,7 @@ async function saveProgress(e, projId, bac){
       // Percent Complete (default): EV = BAC × %
       ev = Math.round(bac*pct/100*1000)/1000;
     }
-    const cpi = ac>0 ? Math.round(ev/ac*1000)/1000 : 1;
+    const cpi = SP360.evm.round(SP360.evm.cpi(ev,ac),3); // null when AC = 0 (no actual cost yet) — never a fake 1.00
 
     // SPI from Baseline — null if no baseline (never fake 1.00)
     let pv=null;
@@ -2059,7 +2096,8 @@ async function saveProgress(e, projId, bac){
     const spi = pv!==null ? Math.round(ev/pv*1000)/1000 : null;
 
     const {data:proj}=await sb.from('projects').select('pct,ac,ev,cpi,spi').eq('id',projId).single();
-    const upd={pct,ac,ev,cpi,ev_method:evMethod};
+    const upd={pct,ac,ev,ev_method:evMethod};
+    if(cpi!==null) upd.cpi=cpi; // AC = 0: keep the column as is (it may be NOT NULL); screens show N/A from EV/AC
     if(pv!==null) upd.pv=pv;
     if(spi!==null) upd.spi=spi;
 
@@ -2068,7 +2106,7 @@ async function saveProgress(e, projId, bac){
 
     await writeAudit('projects',projId,'PROGRESS_UPDATE',
       {pct:proj?.pct,ac:proj?.ac,ev:proj?.ev,cpi:proj?.cpi,spi:proj?.spi},
-      {pct,ac,ev,cpi,spi:spi??'N/A',ev_method:evMethod},
+      {pct,ac,ev,cpi:cpi??'N/A',spi:spi??'N/A',ev_method:evMethod},
       'Progress updated — Method: '+evMethod);
 
     // Live cell updates — no full page reload
@@ -2076,15 +2114,15 @@ async function saveProgress(e, projId, bac){
     const cpiEl=document.getElementById('cpi_'+projId);
     const spiEl=document.getElementById('spi_'+projId);
     if(evEl)  evEl.textContent=fmtKWD(ev);
-    if(cpiEl){cpiEl.textContent=cpi.toFixed(2); cpiEl.style.color=cpiColor(cpi);}
+    if(cpiEl){cpiEl.textContent=SP360.evm.fmt(cpi); cpiEl.style.color=cpi===null?'#94A3B8':cpiColor(cpi); cpiEl.title=cpi===null?'No actual cost recorded yet — CPI cannot be calculated':'CPI = EV / AC';}
     if(spiEl){
       spiEl.textContent=spi!==null?spi.toFixed(2):'N/A';
       spiEl.style.color=spi!==null?cpiColor(spi):'#94A3B8';
       spiEl.title=spi===null?'Create a Baseline to calculate SPI':'SPI = EV / PV from Baseline';
     }
     showToast(spi===null
-      ? `Saved ✓ | CPI: ${cpi.toFixed(2)} | SPI: N/A (no baseline)`
-      : `Saved ✓ | CPI: ${cpi.toFixed(2)} | SPI: ${spi.toFixed(2)}`);
+      ? `Saved ✓ | CPI: ${SP360.evm.fmt(cpi)} | SPI: N/A (no baseline)`
+      : `Saved ✓ | CPI: ${SP360.evm.fmt(cpi)} | SPI: ${spi.toFixed(2)}`);
   }catch(e3){showToast('Error: '+e3.message,'error');}
   finally{if(btn){btn.disabled=false;btn.textContent='Save';}}
 }
@@ -4540,7 +4578,7 @@ function buildEmailHTML(subject, bodyText){
     <div style="padding:24px 28px">${htmlLines}</div>
     <div style="background:#F1F5F9;padding:14px 28px;text-align:center;font-size:11px;color:#94A3B8;border-top:1px solid #E2E8F0">
       SP360 v4.1 · Confidential — For Internal Use Only<br>
-      <a href="https://falconbold1999-ops.github.io/sp360-erp/" style="color:#C9A84C">Open SP360 ERP</a>
+      <a href="${location.origin+location.pathname}" style="color:#C9A84C">Open SP360 ERP</a>
     </div>
   </div></body></html>`;
 }
@@ -4662,19 +4700,19 @@ async function _coreSendEmailNotification(type){
     subject=`⚡ ${pending.length} Pending Approvals — SP360 ERP — ${today}`;
     body=`Dear SP360 Team,\n\nThis is an automated notification from SP360 v4.1.\n\nYou have ${pending.length} item(s) awaiting approval:\n\n`
       +pending.slice(0,10).map(w=>`  • ${w.ref_no} — ${w.current_step} [${w.status.toUpperCase()}]`).join('\n')
-      +`\n\nPlease log in to SP360 ERP to take action:\nhttps://falconbold1999-ops.github.io/sp360-erp/\n\nRegards,\nSP360 PMO Team`;
+      +`\n\nPlease log in to SP360 ERP to take action:\n${location.origin+location.pathname}\n\nRegards,\nSP360 PMO Team`;
   } else if(type==='weekly_evm'){
     const active=projs.filter(p=>isActiveProject(p));
     const totEV=active.reduce((s,p)=>s+Number(p.ev||0),0);
     const totAC=active.reduce((s,p)=>s+Number(p.ac||0),0);
-    const portCPI=totAC>0?(totEV/totAC).toFixed(2):'—';
+    const portCPI=SP360.evm.fmt(SP360.evm.portfolio(active,()=>false).cpi);
     subject=`📊 Weekly EVM Summary — SP360 ERP — ${today}`;
     body=`Dear SP360 Team,\n\nWeekly EVM Summary — ${today}\n\nPortfolio CPI: ${portCPI}\nActive Projects: ${active.length}\n\nProject Status:\n`
       +active.slice(0,8).map(p=>`  • ${p.name?.split('—')[0].trim()} | CPI: ${Number(p.cpi||1).toFixed(2)} | SPI: ${Number(p.spi||1).toFixed(2)}`).join('\n')
-      +`\n\nFull report: https://falconbold1999-ops.github.io/sp360-erp/\n\nRegards,\nSP360 PMO Team`;
+      +`\n\nFull report: ${location.origin+location.pathname}\n\nRegards,\nSP360 PMO Team`;
   } else if(type==='ceo_report'){
     subject=`👔 CEO Flash Report Ready — SP360 ERP — ${today}`;
-    body=`Dear Team,\n\nThe CEO Flash Report for ${today} has been updated in SP360 v4.1.\n\nLog in → CEO Report → Export PDF:\nhttps://falconbold1999-ops.github.io/sp360-erp/\n\nRegards,\nSP360 PMO Team`;
+    body=`Dear Team,\n\nThe CEO Flash Report for ${today} has been updated in SP360 v4.1.\n\nLog in → CEO Report → Export PDF:\n${location.origin+location.pathname}\n\nRegards,\nSP360 PMO Team`;
   }
 
   if(recipients.length===0){ showToast('No active users found','error'); return; }
@@ -4957,10 +4995,9 @@ async function loadCEO(){
   const totalAC=activeProjs.reduce((s,p)=>s+Number(p.ac),0);
   const totalPV=activeProjs.reduce((s,p)=>s+Number(p.pv),0);
   const totalBAC=activeProjs.reduce((s,p)=>s+Number(p.bac),0);
-  const portCPI=totalAC>0?(totalEV/totalAC).toFixed(2):'1.00';
-  const portSPI=totalPV>0?(totalEV/totalPV).toFixed(2):'N/A';
+  const {cpi:portCPI,spi:portSPI}=portfolioIdx(activeProjs,await loadCurrentBaselines());
   const totalEAC=activeProjs.reduce((p,proj)=>{
-    const eac=Number(proj.cpi)>0?Number(proj.ac)+(Number(proj.bac)-Number(proj.ev))/Number(proj.cpi):Number(proj.bac);
+    const eac=projEAC(proj);
     return p+eac;
   },0);
   const totalVAC=totalBAC-totalEAC;
@@ -4993,7 +5030,7 @@ async function loadCEO(){
 
   // RAG
   const rag=v=>v>=1?'🟢':v>=0.9?'🟡':'🔴';
-  const ragColor=v=>v>=1?'#10B981':v>=0.9?'#F97316':'#EF4444';
+  const ragColor=cpiColor;
   const ragLabel=v=>v>=1?'On Track':v>=0.9?'At Risk':'Critical';
 
   // Pipeline
@@ -6817,9 +6854,8 @@ async function exportCEOPDF(){
   const totAC=projs.reduce((s,p)=>s+Number(p.ac),0);
   const totPV=projs.reduce((s,p)=>s+Number(p.pv),0);
   const totBAC=projs.reduce((s,p)=>s+Number(p.bac),0);
-  const portCPI=totAC>0?(totEV/totAC).toFixed(2):'1.00';
-  const portSPI=totPV>0?(totEV/totPV).toFixed(2):'1.00';
-  const totEAC=projs.reduce((s,p)=>{const eac=Number(p.cpi)>0?Number(p.ac)+(Number(p.bac)-Number(p.ev))/Number(p.cpi):Number(p.bac);return s+eac;},0);
+  const {cpi:portCPI,spi:portSPI}=portfolioIdx(projs,await loadCurrentBaselines());
+  const totEAC=projs.reduce((s,p)=>s+projEAC(p),0);
   const totVAC=totBAC-totEAC;
   const rev=invs.filter(i=>i.invoice_type==='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
   const cost=invs.filter(i=>i.invoice_type!=='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
@@ -7081,11 +7117,11 @@ document.addEventListener('keydown',e=>{
 
 // ── ABOUT & CHANGELOG ────────────────────────────────────────
 function openAboutModal(){
-  openModal('SP360 v4.3.2 — About & Changelog',`
+  openModal('SP360 v'+SP360.version+' — About & Changelog',`
   <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;padding:12px 14px;background:#1E3A5F18;border-radius:8px">
     <div style="width:48px;height:48px;background:var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:900;color:#0D1B2A;font-size:20px;flex-shrink:0">SP</div>
     <div>
-      <div style="font-size:16px;font-weight:800;color:var(--gold)">SP360 v4.3.2</div>
+      <div style="font-size:16px;font-weight:800;color:var(--gold)">SP360 v${SP360.version}</div>
       <div style="font-size:11px;color:var(--muted)">Smart Projects 360 · Kuwait · Production System</div>
       <div style="font-size:10px;color:var(--faint);margin-top:2px">Supabase · GitHub Pages · PWA · index.html + app.js (strict CSP)</div>
     </div>
@@ -7094,6 +7130,7 @@ function openAboutModal(){
   <div style="margin-bottom:14px">
     <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px">📋 Changelog</div>
     ${[
+      ['v5.0.0-dev','Phase 1','Failed data loads shown as Unavailable · CPI/SPI show N/A instead of 1.00 · SPI uses approved baselines only · award checks the database result · libraries load on demand','#C9A84C'],
       ['v4.3.2','Roles & Workflow','Approved role matrix · working PO and invoice approvals · actionable pending counts · Issue PO · Finance KPIs follow approved invoices · corrected column names','#C9A84C'],
       ['v4.2','Navigation','Sidebar regrouped into 9 business areas · collapsible groups (one open, current page auto-opens, empty groups hidden per role) · Ctrl+K page search (English / عربي)','#3B82F6'],
       ['v4.1','Security & Data Integrity','MFA enforced on every entry path (fail-closed, aal2 in RLS) · XSS escaping across all screens · strict CSP (no inline scripts/handlers, SRI on CDN libs) · server-side RLS & role gates · atomic numbering (yearly formats kept) · atomic Lead→Opp→Contract→Project conversions · duplicate-customer guard · DB audit trail (before/after) · 28 missing tables created · offline banner · structured Health Check','#C9A84C'],
@@ -7126,7 +7163,7 @@ function openAboutModal(){
 
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
     ${[
-      ['Version','v4.3.2 (Navigation · Security & Data Integrity)'],
+      ['Version','v'+SP360.version+' (Phase 1 · Data accuracy & performance)'],
       ['Database','Supabase (PostgreSQL)'],
       ['Schema','Verify with sp360_schema_check.sql'],
       ['Security','MFA (aal2) + RLS + role gates + DB audit'],
@@ -7140,7 +7177,7 @@ function openAboutModal(){
   </div>
 
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <a href="https://falconbold1999-ops.github.io/sp360-erp/" target="_blank" class="btn btn-primary btn-sm">🌐 Live URL</a>
+    <a href="${location.origin+location.pathname}" target="_blank" class="btn btn-primary btn-sm">🌐 Live URL</a>
     <a href="https://github.com/falconbold1999-ops/sp360-erp" target="_blank" class="btn btn-ghost btn-sm">📦 GitHub Repo</a>
     <a href="https://supabase.com/dashboard/project/sqizirpsatofcoqshwer" target="_blank" class="btn btn-ghost btn-sm">🗄 Supabase</a>
   </div>`);
@@ -8064,12 +8101,10 @@ async function biPortfolioKPIs(){
   const totalEV  = projs.reduce((s,p)=>s+Number(p.ev),0);
   const totalAC  = projs.reduce((s,p)=>s+Number(p.ac),0);
   const totalPV  = projs.reduce((s,p)=>s+Number(p.pv),0);
-  const portCPI  = totalAC>0 ? totalEV/totalAC : 1;
-  const portSPI  = totalPV>0 ? totalEV/totalPV : null;
-  const totalEAC = projs.reduce((s,p)=>{
-    const cpi=Number(p.cpi)||1;
-    return s+(cpi>0 ? Number(p.ac)+(Number(p.bac)-Number(p.ev))/cpi : Number(p.bac));
-  },0);
+  const _bi = portfolioIdx(projs, await loadCurrentBaselines()).pf;
+  const portCPI  = _bi.cpi;   // null = cannot be calculated (no project with actual cost)
+  const portSPI  = _bi.spi;   // null = no project with an approved baseline
+  const totalEAC = projs.reduce((s,p)=>s+projEAC(p),0);
   const totalVAC  = totalBAC - totalEAC;
   const totalETC  = Math.max(totalEAC - totalAC, 0);
   const wRem      = totalBAC - totalEV;
@@ -8091,10 +8126,10 @@ async function biPortfolioKPIs(){
       total_eac_kwd:     Math.round(totalEAC),
       total_etc_kwd:     Math.round(totalETC),
       total_vac_kwd:     Math.round(totalVAC),
-      portfolio_cpi:     Number(portCPI.toFixed(3)),
+      portfolio_cpi:     portCPI !== null ? Number(portCPI.toFixed(3)) : null,
       portfolio_spi:     portSPI !== null ? Number(portSPI.toFixed(3)) : null,
       portfolio_tcpi:    portTCPI !== null ? Number(portTCPI.toFixed(3)) : null,
-      cpi_status:        portCPI>=1?'On Track':portCPI>=0.9?'At Risk':'Critical',
+      cpi_status:        portCPI===null?'N/A':portCPI>=1?'On Track':portCPI>=0.9?'At Risk':'Critical',
       rag_green:         ragCounts['green']||0,
       rag_amber:         ragCounts['amber']||0,
       rag_red:           ragCounts['red']||0,
@@ -8524,7 +8559,7 @@ async function sendEmailNotification(type){
     const subject=`💰 ${overdue.length} Overdue AR Invoices — SP360 ERP — ${today}`;
     const body=`Dear Finance Team,\n\n${overdue.length} AR invoice(s) are overdue:\n\n`
       +overdue.slice(0,10).map(i=>`  • ${i.invoice_no} — KWD ${Number(i.net_amount).toLocaleString()} (due ${new Date(i.due_date).toLocaleDateString('en-GB')})`).join('\n')
-      +`\n\nLog in to SP360 ERP:\nhttps://falconbold1999-ops.github.io/sp360-erp/\n\nRegards,\nSP360 PMO Team`;
+      +`\n\nLog in to SP360 ERP:\n${location.origin+location.pathname}\n\nRegards,\nSP360 PMO Team`;
     showToast(`Sending Overdue AR Alert to ${recipients.length} users…`);
     const sent=await sendViaEdge(recipients,subject,body);
     if(sent){ showToast('Overdue AR Alert sent ✓'); await writeAudit('email_notifications',null,'EMAIL_SENT',null,{type,recipients:recipients.length,subject},'Overdue AR alert sent'); }
@@ -8542,7 +8577,7 @@ async function sendEmailNotification(type){
     const subject=`🛡 ${(ncrs||[]).length} Critical NCR(s) Open — SP360 ERP — ${today}`;
     const body=`Dear QHSE Team,\n\n${(ncrs||[]).length} critical NCR(s) require immediate action:\n\n`
       +(ncrs||[]).slice(0,10).map(n=>`  • ${n.ncr_no} — ${n.department||'N/A'} — CRITICAL / OPEN`).join('\n')
-      +`\n\nLog in to SP360 ERP:\nhttps://falconbold1999-ops.github.io/sp360-erp/\n\nRegards,\nSP360 PMO Team`;
+      +`\n\nLog in to SP360 ERP:\n${location.origin+location.pathname}\n\nRegards,\nSP360 PMO Team`;
     showToast(`Sending Critical NCR Alert to ${recipients.length} users…`);
     const sent=await sendViaEdge(recipients,subject,body);
     if(sent){ showToast('Critical NCR Alert sent ✓'); await writeAudit('email_notifications',null,'EMAIL_SENT',null,{type,recipients:recipients.length,subject},'Critical NCR alert sent'); }
@@ -9309,8 +9344,9 @@ async function loadScorecard(){
     const totalEV  = active.reduce((s,p)=>s+Number(p.ev),0);
     const totalAC  = active.reduce((s,p)=>s+Number(p.ac),0);
     const totalPV  = active.reduce((s,p)=>s+Number(p.pv),0);
-    const portCPI  = totalAC>0?(totalEV/totalAC):1;
-    const portSPI  = totalPV>0?(totalEV/totalPV):1;
+    const _sc = portfolioIdx(active, await loadCurrentBaselines()).pf;
+    const portCPI  = _sc.cpi;   // null → N/A (shown, not scored)
+    const portSPI  = _sc.spi;
     const rev      = invs.filter(i=>i.invoice_type==='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
     const cost     = invs.filter(i=>i.invoice_type!=='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
     const arOut    = invs.filter(i=>i.invoice_type==='client'&&!['paid','cancelled'].includes(i.status)).reduce((s,i)=>s+Number(i.net_amount),0);
@@ -9351,6 +9387,9 @@ async function loadScorecard(){
       const v = item.val;
       const t = item.target;
       let status='neutral', statusColor='#94A3B8', statusIcon='—';
+      if(v===null||v===undefined){ // v5: an index that cannot be calculated is shown as N/A and not scored
+        return `<div style="background:var(--card2);border:1px solid var(--bdr);border-left:3px solid #94A3B8;border-radius:8px;padding:12px 14px"><div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px">${esc(item.label)}</div><div style="font-size:20px;font-weight:900;color:#94A3B8">N/A</div><div style="font-size:9px;color:var(--faint)">Not enough data to calculate</div></div>`;
+      }
       if(t!==null && item.dir){
         const ok = item.dir==='higher' ? v>=t : v<=t;
         const warn = item.dir==='higher' ? v>=t*0.9 : v<=t*1.1;
@@ -9374,9 +9413,9 @@ async function loadScorecard(){
     };
 
     // Score summary
-    const allKPIs   = kpis.flatMap(c=>c.items).filter(k=>k.target!==null&&k.dir);
+    const allKPIs   = kpis.flatMap(c=>c.items).filter(k=>k.target!==null&&k.dir&&k.val!==null&&k.val!==undefined);
     const onTrack   = allKPIs.filter(k=>k.dir==='higher'?k.val>=k.target:k.val<=k.target).length;
-    const scorecard = Math.round(onTrack/allKPIs.length*100);
+    const scorecard = allKPIs.length?Math.round(onTrack/allKPIs.length*100):0;
 
     el.innerHTML = `
     <div class="page-head">
@@ -9449,10 +9488,10 @@ async function loadBudgetVsActual(projectId){
   const ev   = Number(p.ev||0);
   const ac   = Number(p.ac||0);
   const pv   = Number(p.pv||0);
-  const eac  = Number(p.cpi||1)>0 ? ac+(bac-ev)/Number(p.cpi||1) : bac;
+  const eac  = projEAC(p);
   const vac  = bac-eac;
-  const cpi  = ac>0?ev/ac:1;
-  const spi  = pv>0?ev/pv:1;
+  const cpi  = SP360.evm.cpi(ev,ac);   // null → N/A
+  const spi  = SP360.evm.spi(ev,pv);   // null → N/A
 
   const revInvs  = invs.filter(i=>i.invoice_type==='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
   const costInvs = invs.filter(i=>i.invoice_type!=='client'&&i.status==='paid').reduce((s,i)=>s+Number(i.net_amount),0);
@@ -9481,13 +9520,13 @@ async function loadBudgetVsActual(projectId){
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">
       <div style="background:var(--n3);border-radius:7px;padding:10px;text-align:center">
         <div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-bottom:4px">CPI</div>
-        <div style="font-size:24px;font-weight:900;color:${cpi>=1?'#10B981':cpi>=0.9?'#F97316':'#EF4444'}">${cpi.toFixed(3)}</div>
-        <div style="font-size:9px;color:var(--faint)">${cpi>=1?'On/Under Budget':'Over Budget'}</div>
+        <div style="font-size:24px;font-weight:900;color:${cpi===null?'#94A3B8':cpi>=1?'#10B981':cpi>=0.9?'#F97316':'#EF4444'}">${SP360.evm.fmt(cpi,3)}</div>
+        <div style="font-size:9px;color:var(--faint)">${cpi===null?'No actual cost yet':cpi>=1?'On/Under Budget':'Over Budget'}</div>
       </div>
       <div style="background:var(--n3);border-radius:7px;padding:10px;text-align:center">
         <div style="font-size:9px;color:var(--muted);font-weight:700;text-transform:uppercase;margin-bottom:4px">SPI</div>
-        <div style="font-size:24px;font-weight:900;color:${spi>=1?'#10B981':spi>=0.9?'#F97316':'#EF4444'}">${spi.toFixed(3)}</div>
-        <div style="font-size:9px;color:var(--faint)">${spi>=1?'On/Ahead Schedule':'Behind Schedule'}</div>
+        <div style="font-size:24px;font-weight:900;color:${spi===null?'#94A3B8':spi>=1?'#10B981':spi>=0.9?'#F97316':'#EF4444'}">${SP360.evm.fmt(spi,3)}</div>
+        <div style="font-size:9px;color:var(--faint)">${spi===null?'No baseline PV':spi>=1?'On/Ahead Schedule':'Behind Schedule'}</div>
       </div>
     </div>
 
@@ -18410,26 +18449,32 @@ async function loadWeeklyReport(){
     var weekEnd = new Date(weekStart); weekEnd.setDate(weekStart.getDate() + 6);
     var fmtD = function(d){ return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}); };
     var period = fmtD(weekStart) + ' — ' + fmtD(weekEnd);
-    var safeQ = async function(fn){ try{ var r=await fn(); return r.data||[]; }catch(e){ return []; }};
+    // v5 issue 3: failed queries are tracked and reported, not silently turned into empty lists
+    var _wFailed = [];
+    var safeQ = async function(fn,label){ var r=await SP360.q.run(label,fn); if(!r.ok) _wFailed.push(label); return r.data; };
+    var _wBl = await loadCurrentBaselines();
     var results = await Promise.all([
-      safeQ(function(){ return sb.from('projects').select('id,project_no,name,status,cpi,spi'); }),
-      safeQ(function(){ return sb.from('invoices').select('id,invoice_type,net_amount,status,due_date'); }),
-      safeQ(function(){ return sb.from('workflow_items').select('id,status'); }),
-      safeQ(function(){ return sb.from('ncrs').select('id,severity,status'); }),
-      safeQ(function(){ return sb.from('project_milestones').select('id,name,planned_date,status,project_id'); }),
-      safeQ(function(){ return sb.from('crm_opportunities').select('id,stage,estimated_value,probability'); }),
-      safeQ(function(){ return sb.from('crm_leads').select('id,status,created_at'); }),
-      safeQ(function(){ return sb.from('timesheets').select('id,hours_regular,hours_overtime,period,status'); }),
-      safeQ(function(){ return sb.from('purchase_orders').select('id,status,po_value:total_value'); })
+      safeQ(function(){ return sb.from('projects').select('id,project_no,name,status,cpi,spi,ev,ac,pv,bac'); },'Projects'),
+      safeQ(function(){ return sb.from('invoices').select('id,invoice_type,net_amount,status,due_date'); },'Invoices'),
+      safeQ(function(){ return sb.from('workflow_items').select('id,status'); },'Approvals'),
+      safeQ(function(){ return sb.from('ncrs').select('id,severity,status'); },'NCRs'),
+      safeQ(function(){ return sb.from('project_milestones').select('id,name,planned_date,status,project_id'); },'Milestones'),
+      safeQ(function(){ return sb.from('crm_opportunities').select('id,stage,estimated_value,probability'); },'CRM opportunities'),
+      safeQ(function(){ return sb.from('crm_leads').select('id,status,created_at'); },'CRM leads'),
+      safeQ(function(){ return sb.from('timesheets').select('id,hours_regular,hours_overtime,period,status'); },'Timesheets'),
+      safeQ(function(){ return sb.from('purchase_orders').select('id,status,po_value:total_value'); },'Purchase orders')
     ]);
     var projs=results[0], invs=results[1], wfs=results[2], ncrs=results[3];
     var msData=results[4], crmOpps=results[5], crmLeads=results[6], tsData=results[7], pos=results[8];
     var today = new Date();
     var curPeriod = today.toISOString().slice(0,7);
     var activeProjs = projs.filter(function(p){ return ['planning','execution','monitoring','closeout'].includes(p.status); });
-    var portCPI = activeProjs.length ? activeProjs.reduce(function(s,p){ return s+Number(p.cpi||1); },0)/activeProjs.length : 1;
-    var portSPI = activeProjs.length ? activeProjs.reduce(function(s,p){ return s+Number(p.spi||1); },0)/activeProjs.length : 1;
-    var critProjs = activeProjs.filter(function(p){ return Number(p.cpi||1)<0.9||Number(p.spi||1)<0.9; });
+    // v5: weighted ΣEV/ΣAC and ΣEV/ΣPV (same rule as the dashboard), not an average of stored ratios
+    var _wPf = portfolioIdx(activeProjs,_wBl);
+    var portCPI = _wPf.pf.cpi, portSPI = _wBl.ok ? _wPf.pf.spi : null;
+    var critProjs = activeProjs.filter(function(p){ var v=ragScore(p); return v!==null&&v<0.9; });
+    var _f = function(v,dp){ return SP360.evm.fmt(v,dp); };
+    var _wWarn = _wFailed.length ? '<div role="alert" style="margin:0 0 12px;padding:10px 14px;border:1px solid #F9731666;background:#F9731614;border-radius:8px;font-size:12px">⚠️ Some data could not be loaded, so related figures may be incomplete: '+_wFailed.map(esc).join(', ')+'</div>' : '';
     var overdueMs = msData.filter(function(m){ return m.status==='pending'&&m.planned_date&&new Date(m.planned_date)<today; });
     var dueMs = msData.filter(function(m){ return m.status==='pending'&&m.planned_date&&(new Date(m.planned_date)-today)/86400000<=7; });
     var totalAR = invs.filter(function(i){ return i.invoice_type==='client'&&!['paid','cancelled'].includes(i.status); }).reduce(function(s,i){ return s+Number(i.net_amount); },0);
@@ -18468,13 +18513,13 @@ async function loadWeeklyReport(){
       +'<button class="btn btn-ghost" data-h-click="h486">Print / PDF</button>'
       +'<button class="btn btn-ghost" data-h-click="h487">Refresh</button>'
       +'</div></div>'
-      +'<div id="weekly-report-content">'
+      +'<div id="weekly-report-content">'+_wWarn
       +'<div style="background:var(--card2);border:1px solid var(--bdr);border-radius:11px;padding:16px 20px;margin-bottom:14px">'
       +'<div style="font-size:10px;color:var(--gold);font-weight:700;text-transform:uppercase;margin-bottom:10px">Executive Summary</div>'
       +'<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px">'
       +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Active Projects</div><div style="font-size:16px;font-weight:800;color:var(--blue)">'+activeProjs.length+'</div></div>'
-      +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Portfolio CPI</div><div style="font-size:16px;font-weight:800;color:'+rag(portCPI,1,0.9)+'">'+portCPI.toFixed(2)+'</div></div>'
-      +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Portfolio SPI</div><div style="font-size:16px;font-weight:800;color:'+rag(portSPI,1,0.9)+'">'+portSPI.toFixed(2)+'</div></div>'
+      +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Portfolio CPI</div><div style="font-size:16px;font-weight:800;color:'+(portCPI===null?'#94A3B8':rag(portCPI,1,0.9))+'">'+_f(portCPI)+'</div></div>'
+      +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Portfolio SPI</div><div style="font-size:16px;font-weight:800;color:'+(portSPI===null?'#94A3B8':rag(portSPI,1,0.9))+'">'+_f(portSPI)+'</div></div>'
       +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Outstanding AR</div><div style="font-size:13px;font-weight:800;color:'+(overdueAR.length>0?'#EF4444':'var(--gold)')+'">'+fmtKWD(totalAR)+'</div></div>'
       +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">CRM Pipeline</div><div style="font-size:13px;font-weight:800;color:var(--violet)">'+fmtKWD(pipeline)+'</div></div>'
       +'<div style="text-align:center;padding:9px;background:var(--card);border-radius:7px;border:1px solid var(--bdr)"><div style="font-size:9px;color:var(--muted)">Open NCRs</div><div style="font-size:16px;font-weight:800;color:'+(critNCR.length>0?'#EF4444':openNCR.length>0?'#F97316':'#10B981')+'">'+openNCR.length+'</div></div>'
@@ -18482,8 +18527,8 @@ async function loadWeeklyReport(){
       +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">'
       +'<div class="card"><div style="font-size:11px;font-weight:800;color:#3B82F6;margin-bottom:10px">Project Controls</div>'
       +mRow('Active Projects',activeProjs.length,projs.filter(function(p){return p.status==='completed';}).length+' completed')
-      +mRow('Portfolio CPI',portCPI.toFixed(3),'',rag(portCPI,1,0.9))
-      +mRow('Portfolio SPI',portSPI.toFixed(3),'',rag(portSPI,1,0.9))
+      +mRow('Portfolio CPI',_f(portCPI,3),'',portCPI===null?'#94A3B8':rag(portCPI,1,0.9))
+      +mRow('Portfolio SPI',_f(portSPI,3),'',portSPI===null?'#94A3B8':rag(portSPI,1,0.9))
       +mRow('At-Risk Projects',critProjs.length,'CPI or SPI < 0.90',critProjs.length>0?'#EF4444':'#10B981')
       +mRow('Overdue Milestones',overdueMs.length,dueMs.length+' due in 7 days',overdueMs.length>0?'#EF4444':'#10B981')
       +'</div>'
@@ -20075,3 +20120,16 @@ loadCEO = async function(...args){
   try{ await aihInjectCEO(); }catch(e){ console.warn('[AI] CEO section skipped:', e?.message || e); }
   return r;
 };
+
+// ══════════════════════════════════════════════════════════════
+//  v5 issue 11 — libraries load on demand (js/sp360-core.js)
+//  Chart.js 205 KB, ExcelJS 948 KB and jsPDF 403 KB no longer block the
+//  login screen. Each function below loads what it needs first.
+// ══════════════════════════════════════════════════════════════
+SP360.libs.wrap(['exportPortfolioExcel','exportMonthlyExcel','exportCOExcel','generateBIExcel','exportTrialBalanceExcel',
+  '_generateReportExcel','exportDataset','downloadImportTemplate','handleImportFile'],['excel']);
+SP360.libs.wrap(['exportCEOPDF','exportPayslip','_generateReportPDF','exportClientPortal','exportMeetingPDF',
+  'exportDiaryPDF','generateDocTemplate'],['pdf']);
+SP360.libs.wrap(['loadDashboard','loadProjects','loadCEO'],['chart']);
+// Warm Chart.js in the background once the page is idle, so the dashboard rarely waits for it.
+(window.requestIdleCallback||function(f){setTimeout(f,1500);})(function(){SP360.libs.ensure('chart').catch(function(){});});
